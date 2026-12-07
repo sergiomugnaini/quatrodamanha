@@ -90,25 +90,18 @@
   button:focus:not(:focus-visible) { outline: none; }
   button:focus-visible { outline: 1px solid var(--muted); outline-offset: 4px; border-radius: 2px; }
   #corner { right: 24px; bottom: 20px; display: flex; align-items: center; gap: 16px; }
-  #overviewBtn, #fsBtn, #autoBtn {
+  #overviewBtn, #fsBtn {
     background: none; border: 0; cursor: pointer;
     font: inherit; color: var(--muted); letter-spacing: .04em;
     transition: color .2s, opacity .4s;
   }
-  #overviewBtn:hover, #fsBtn:hover, #autoBtn:hover { color: var(--ink); }
+  #overviewBtn:hover, #fsBtn:hover { color: var(--ink); }
   #fsBtn { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; }
   #fsBtn svg { width: 15px; height: 15px; }
   .fs-on #fsExpand, #fsShrink { display: none; }
   .fs-on #fsShrink { display: block; }
   body:not(.focus) #counter { opacity: 0; pointer-events: none; }
   body:not(.focus) #overviewBtn { display: none; }
-  #autoBtn { display: flex; align-items: center; gap: 7px; }
-  #autoBtn::before {
-    content: ""; width: 6px; height: 6px; border-radius: 50%;
-    border: 1px solid currentColor; transition: background .2s, box-shadow .2s;
-  }
-  #autoBtn.on { color: var(--ink); }
-  #autoBtn.on::before { background: #e9ecf1; border-color: #e9ecf1; box-shadow: 0 0 8px rgba(233,236,241,.7); }
   body.focus #hint { opacity: 0; }
 
   #loader {
@@ -185,7 +178,7 @@
     }
     /* comfortable touch targets */
     #player button, #fsBtn { width: 36px; height: 36px; }
-    #overviewBtn, #autoBtn { padding: 10px 6px; }
+    #overviewBtn { padding: 10px 6px; }
     #track { width: 88px; }
     #trackTitle { font-size: 11px; }
     .nav { width: 40px; height: 64px; }
@@ -214,11 +207,10 @@
 <div id="title" class="ui"><b>quatro da manhã</b><span>exposição virtual · ateliê fotô</span></div>
 <div id="counter" class="ui"><span id="cur">01</span><span class="sep">/</span><span id="tot">82</span></div>
 <div id="hint" class="ui">
-  <kbd>←</kbd><kbd>→</kbd> percorrer as paredes &nbsp;·&nbsp; <kbd>↑</kbd><kbd>↓</kbd> aproximar e afastar &nbsp;·&nbsp; <kbd>a</kbd> auto play &nbsp;·&nbsp; <kbd>esc</kbd> visão geral
+  <kbd>←</kbd><kbd>→</kbd> percorrer as paredes &nbsp;·&nbsp; <kbd>↑</kbd><kbd>↓</kbd> aproximar e afastar &nbsp;·&nbsp; <kbd>esc</kbd> visão geral
 </div>
 <div id="touchHint" class="ui">toque numa parede para aproximar · deslize para a próxima<br>arraste para girar · pinça para zoom</div>
 <div id="corner" class="ui">
-  <button id="autoBtn" aria-pressed="false" title="auto play (a)">auto play</button>
   <button id="overviewBtn">visão geral</button>
   <button id="fsBtn" aria-label="tela cheia" title="tela cheia (f)">
     <svg id="fsExpand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
@@ -267,6 +259,7 @@
   document.body.classList.toggle('touch', TOUCH);
   const srcOf = (i, hi) => (hi ? (SMALL ? 'thumbs' : 'pages') : (SMALL ? 'small' : 'thumbs')) + `/p${pad(PAGES[i])}.jpg`;
   const PERSP = 1000;
+  let started = false;
   const pad = n => String(n).padStart(2, '0');
   const stage = document.getElementById('stage');
   const world = document.getElementById('world');
@@ -314,6 +307,15 @@
     };
   });
 
+  // loader done: it fades out and the camera flies in (or straight to a shared page)
+  function start() {
+    if (started) return;
+    started = true;
+    document.getElementById('loader').classList.add('done');
+    const h = parseInt(location.hash.slice(1), 10);
+    if (h >= 1 && h <= N) go(h - 1); else flyTo(overview(), 2600);
+  }
+
   // ---------- build DOM ----------
   let loaded = 0;
   const bar = document.querySelector('#bar i');
@@ -341,7 +343,7 @@
       if (img.dataset.counted) return; img.dataset.counted = 1;
       loaded++; bar.style.width = (loaded / N * 100) + '%';
       pct.textContent = Math.round(loaded / N * 100) + '%';
-      if (loaded === N) setTimeout(() => document.getElementById('loader').classList.add('done'), 250);
+      if (loaded === N) setTimeout(start, 250);
     };
     img.src = srcOf(wl.i);
     img.decode().then(counted, counted);
@@ -353,7 +355,7 @@
     });
     wl.el = el; wl.img = img;
   });
-  setTimeout(() => document.getElementById('loader').classList.add('done'), 30000);
+  setTimeout(start, 30000);
 
   // ---------- camera ----------
   // world transform = translateZ(zoom) · Rz(-rz) · Rx(-rx) · Ry(-ry) · T(-pos)
@@ -676,10 +678,9 @@
   window.expo = { N, go, toOverview, get current() { return current; } };
 
   // ---------- start ----------
+  // the camera waits far away behind the loader; start() flies in once every image is ready
   Object.assign(cam, overview(), { zoom: overview().zoom - 2200 });
   apply(cam);
-  const h = parseInt(location.hash.slice(1), 10);
-  if (h >= 1 && h <= N) go(h - 1); else flyTo(overview(), 2600);
 })();
 </script>
 <script>
@@ -749,10 +750,7 @@
   // browsers only allow sound after a gesture: the first navigation starts the music
   const kick = e => {
     if (e.target instanceof Node && box.contains(e.target)) return;
-    if (ready && !userPaused && !isPlaying()) {
-      if (auto && expo.current >= 0) seekToWall(expo.current);
-      yt.playVideo();
-    }
+    if (ready && !userPaused && !isPlaying()) yt.playVideo();
     if (ready) { for (const t of ['keydown', 'pointerdown', 'pointerup', 'touchend']) removeEventListener(t, kick); }
   };
   addEventListener('keydown', kick);
@@ -762,72 +760,6 @@
 
   // "m" toggles the music
   addEventListener('keydown', e => { if (e.key === 'm' || e.key === 'M') playBtn.click(); });
-
-  /* ---------- auto play: the whole exhibition lasts exactly one song ---------- */
-  const autoBtn = document.getElementById('autoBtn');
-  const N = expo.N, FALLBACK = 6;           // seconds per wall if the music is unavailable
-  let auto = false, holdUntil = 0, clockStart = 0, lastPer = 0;
-  const dur = () => (ready && yt.getDuration()) || 0;
-  const per = () => dur() ? dur() / N : FALLBACK;
-
-  function seekToWall(i) {
-    holdUntil = performance.now() + 900;      // let the player settle after a seek
-    if (dur()) yt.seekTo(i * per() + 0.05, true);
-    clockStart = performance.now() - i * per() * 1000; lastPer = per();
-  }
-  function setAuto(on) {
-    auto = on;
-    autoBtn.classList.toggle('on', on);
-    autoBtn.setAttribute('aria-pressed', on);
-    if (!on) return;
-    const i = expo.current < 0 ? 0 : expo.current;
-    seekToWall(i);
-    if (ready) { yt.playVideo(); userPaused = false; }
-    if (expo.current !== i) expo.go(i, false, 'auto');
-  }
-  autoBtn.addEventListener('click', e => { e.stopPropagation(); setAuto(!auto); });
-  addEventListener('keydown', e => { if (e.key === 'a' || e.key === 'A') setAuto(!auto); });
-
-  // nobody interacts during the first 3 seconds of the experience: auto play starts by itself.
-  // Browsers only allow sound after a gesture, so the walls run on the song's timing
-  // and the music joins in, in step, at the visitor's first touch / click / key.
-  const IDLE_MS = 3000;
-  let idleTimer = null, touched = false;
-  const interacted = () => {
-    touched = true; clearTimeout(idleTimer);
-    for (const t of ['pointerdown', 'keydown', 'wheel', 'touchstart']) removeEventListener(t, interacted, true);
-  };
-  for (const t of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(t, interacted, { capture: true, passive: true });
-  const loaderEl = document.getElementById('loader');
-  const armIdle = () => {
-    if (touched) return;
-    idleTimer = setTimeout(() => { if (!touched && !auto) setAuto(true); }, IDLE_MS);
-  };
-  if (loaderEl.classList.contains('done')) armIdle();
-  else new MutationObserver((_, mo) => {
-    if (loaderEl.classList.contains('done')) { mo.disconnect(); armIdle(); }
-  }).observe(loaderEl, { attributes: true, attributeFilter: ['class'] });
-
-  // manual navigation while auto play is on: keep the music in step
-  addEventListener('expo:nav', e => {
-    if (!auto || e.detail.source === 'auto') return;
-    if (e.detail.index < 0) setAuto(false); else seekToWall(e.detail.index);
-  });
-
-  setInterval(() => {
-    if (!auto || performance.now() < holdUntil) return;
-    let t;
-    if (isPlaying()) t = yt.getCurrentTime();
-    else if (userPaused) return;              // the visitor paused the music: auto play waits
-    else {
-      // the song's length arrived after the clock started: keep the current wall
-      if (per() !== lastPer) { clockStart = performance.now() - Math.max(0, expo.current) * per() * 1000; lastPer = per(); }
-      t = ((performance.now() - clockStart) / 1000) % (N * per());
-    }
-    const i = Math.min(N - 1, Math.floor(t / per()));
-    if (i !== expo.current) expo.go(i, false, 'auto');
-  }, 200);
-
 
   setInterval(() => {
     if (!ready) return;
