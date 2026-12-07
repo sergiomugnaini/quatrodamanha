@@ -29,6 +29,7 @@
   .wall {
     position: absolute; transform-style: preserve-3d;
     cursor: pointer;
+    transition: opacity .3s ease, visibility .3s;
   }
   .wall .float {
     width: 100%; height: 100%;
@@ -54,7 +55,7 @@
     transition: opacity .35s ease; display: block;
   }
   #sharp.on { opacity: 1; }
-  .wall.hidden { visibility: hidden; }
+  .wall.hidden { visibility: hidden; opacity: 0; }
 
   /* ---------- interface ---------- */
   .ui { position: fixed; z-index: 10; font-size: 13px; letter-spacing: .04em; }
@@ -311,22 +312,50 @@
   };
 
   const D = Math.PI / 180;
+  // depth of a wall as seen from camera c (bigger = closer to the eye)
+  function depthIn(c, wl, px = 0, py = 0) {
+    const ry = (c.ry + px) * D, rx = (c.rx + py) * D;
+    const dx = wl.x - c.x, dy = wl.y - c.y, dz = wl.z - c.z;
+    return -Math.sin(rx) * dy + Math.cos(rx) * (Math.sin(ry) * dx + Math.cos(ry) * dz) + c.zoom;
+  }
   function apply(c, px = 0, py = 0) {
     const ry = c.ry + px, rx = c.rx + py;
     world.style.transform =
       `translateZ(${c.zoom}px) rotateZ(${-c.rz}deg) rotateX(${-rx}deg) rotateY(${-ry}deg) translate3d(${-c.x}px,${-c.y}px,${-c.z}px)`;
-    // hide walls that end up at/behind the eye (avoids CSS 3D artifacts)
-    const sy = Math.sin(ry * D), cy = Math.cos(ry * D);
-    const sx = Math.sin(rx * D), cx = Math.cos(rx * D);
-    const zOf = wl => { const dx = wl.x - c.x, dy = wl.y - c.y, dz = wl.z - c.z;
-      return -sx * dy + cx * (sy * dx + cy * dz) + c.zoom; };
-    const zCur = current >= 0 ? zOf(walls[current]) : Infinity;
+    // walls that come very close to the eye fade out gradually (instead of popping
+    // away) and are hidden once at/behind it (avoids CSS 3D artifacts)
+    // A wall only starts fading beyond the depth it had when the move began, so the
+    // page we are leaving stays fully visible until the camera really passes it.
+    // The destination page never fades.
     for (const wl of walls) {
-      const dx = wl.x - c.x, dy = wl.y - c.y, dz = wl.z - c.z;
-      const z1 = sy * dx + cy * dz;
-      const zc = -sx * dy + cx * z1 + c.zoom;
-      wl.el.classList.toggle('hidden', zc > PERSP - 120 - wl.w * 0.3);
-      wl.el.classList.toggle('front', zc > zCur + 60);
+      let op = '', hide = false;
+      if (wl.i === current) {
+        // the destination is never faded; it is only hidden while it is closer to
+        // the eye than its own close-up distance (i.e. when the move starts with
+        // the camera right on top of it), and fades in as soon as it is not
+        const limit = Math.max(PERSP - 120 - wl.w * 0.3, (wl.zFocus || 0) + 20);
+        hide = depthIn(c, wl, px, py) > limit;
+      } else {
+        const limit = PERSP - 120 - wl.w * 0.3;
+        const start = Math.max(limit - 380, wl.d0 == null ? -Infinity : wl.d0);
+        const d = depthIn(c, wl, px, py);
+        hide = d > limit;
+        const near = limit > start ? (d - start) / (limit - start) : (hide ? 1 : 0);
+        if (near > 0) op = Math.max(0, 1 - near).toFixed(2);
+      }
+      if (wl.el.style.opacity !== op) wl.el.style.opacity = op;
+      wl.el.classList.toggle('hidden', hide);
+    }
+  }
+  // walls that would cover the focused page once the camera has ARRIVED get faded.
+  // Decided once per move, from the destination view (not frame by frame), and
+  // never the page we are leaving, so the page on screen never vanishes mid-move.
+  function markFront(i, prev) {
+    const dest = i >= 0 ? focusOf(i) : null;
+    const zDest = dest ? depthIn(dest, walls[i]) : Infinity;
+    for (const wl of walls) {
+      const front = !!dest && wl.i !== i && wl.i !== prev && depthIn(dest, wl) > zDest + 60;
+      wl.el.classList.toggle('front', front);
     }
   }
 
@@ -366,6 +395,8 @@
     hideSharp();
     zoomTarget = null;
     const from = { ...cam };
+    // remember how close every wall is at the start of the move (see apply)
+    for (const wl of walls) wl.d0 = depthIn(from, wl, parallax.x, parallax.y);
     // lift the camera mid-flight for a gentle arc through the cloud
     const dist = Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z);
     const lift = Math.min(dist * 0.35, 520);
@@ -377,6 +408,7 @@
       cam.zoom -= Math.sin(Math.PI * e) * lift;
       apply(cam, parallax.x, parallax.y);
       anim = t < 1 ? requestAnimationFrame(step) : null;
+      if (!anim && current < 0) for (const wl of walls) wl.d0 = null;   // free roaming again
       if (!anim && done) done();
     };
     anim = requestAnimationFrame(step);
@@ -397,6 +429,8 @@
     curEl.textContent = pad(i + 1);
     // preload (and decode) the originals for the close-up of this page and its neighbours
     preloadHi(i); preloadHi(i + 1); preloadHi(i - 1);
+    markFront(i, prev);
+    wl.zFocus = depthIn(focusOf(i), wl);
     const dist = prev < 0 ? 1400 : Math.hypot(wl.x - walls[prev].x, wl.y - walls[prev].y, wl.z - walls[prev].z);
     resetOrbit();
     flyTo(focusOf(i), instant ? 1 : Math.min(2200, 900 + dist * 0.9), () => showSharp(i));
@@ -424,6 +458,7 @@
     return e;
   }
   function toOverview(instant) {
+    markFront(-1);
     if (current >= 0) walls[current].el.classList.remove('current');
     current = -1;
     document.body.classList.remove('focus');
