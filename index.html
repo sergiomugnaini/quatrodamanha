@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>quatro da manhã — exposição virtual</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #000; --ink: #e9ecf1; --muted: #7d8696; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); overflow: hidden; }
+  body {
+    font-family: "Jost", "Futura", "Avenir Next", system-ui, sans-serif;
+    font-weight: 300; color: var(--ink);
+    -webkit-font-smoothing: antialiased; user-select: none;
+  }
+
+  /* ---------- 3D scene ---------- */
+  #stage {
+    position: fixed; inset: 0; z-index: 0;
+    perspective: 1000px; perspective-origin: 50% 50%;
+    cursor: grab;
+  }
+  #world {
+    position: absolute; left: 50%; top: 50%; width: 0; height: 0;
+    transform-style: preserve-3d;
+  }
+  .wall {
+    position: absolute; transform-style: preserve-3d;
+    cursor: pointer;
+  }
+  .wall .float {
+    width: 100%; height: 100%;
+    animation: bob var(--dur) ease-in-out var(--delay) infinite alternate;
+  }
+  .wall img {
+    display: block; width: 100%; height: 100%; object-fit: cover;
+    background: #111;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 20px 50px -20px rgba(120,150,200,.18);
+    backface-visibility: visible;
+    transition: opacity .6s ease, filter .6s ease;
+    pointer-events: none;
+  }
+  @keyframes bob {
+    from { transform: translate3d(0, calc(var(--amp) * -1), 0) rotateZ(calc(var(--tilt) * -1)); }
+    to   { transform: translate3d(0, var(--amp), 0) rotateZ(var(--tilt)); }
+  }
+  body.focus .wall:not(.current) img { filter: brightness(.5) blur(1.5px); }
+  body.focus .wall.front img { opacity: .08; }
+  body.focus .wall.current .float { animation: none; }
+  #sharp {
+    position: fixed; z-index: 5; pointer-events: none; opacity: 0;
+    transition: opacity .35s ease; display: block;
+  }
+  #sharp.on { opacity: 1; }
+  .wall.hidden { visibility: hidden; }
+
+  /* ---------- interface ---------- */
+  .ui { position: fixed; z-index: 10; font-size: 13px; letter-spacing: .04em; }
+  #title { left: 28px; top: 24px; line-height: 1.35; }
+  #title b { font-weight: 400; display: block; font-size: 15px; letter-spacing: .02em; }
+  #title span { color: var(--muted); }
+  #counter {
+    left: 50%; bottom: 24px; transform: translateX(-50%); font-variant-numeric: tabular-nums;
+    transition: opacity .4s;
+  }
+  #counter .sep { color: var(--muted); margin: 0 .35em; }
+  #hint {
+    left: 50%; bottom: 25px; transform: translateX(-50%);
+    color: var(--muted); white-space: nowrap; transition: opacity .6s;
+  }
+  #hint kbd {
+    font-family: inherit; font-size: 11px; color: var(--ink);
+    border: 1px solid #3a404b; border-radius: 3px; padding: 1px 6px; margin: 0 2px;
+  }
+  .nav {
+    position: fixed; z-index: 10; top: 50%; transform: translateY(-50%);
+    width: 56px; height: 56px; border: 0; background: none; cursor: pointer;
+    color: var(--ink); opacity: .35; transition: opacity .25s;
+    display: grid; place-items: center;
+  }
+  .nav:hover { opacity: 1; }
+  .nav svg { width: 22px; height: 22px; }
+  #prev { left: 10px; }  #next { right: 10px; }
+  button:focus:not(:focus-visible) { outline: none; }
+  button:focus-visible { outline: 1px solid var(--muted); outline-offset: 4px; border-radius: 2px; }
+  #corner { right: 24px; bottom: 20px; display: flex; align-items: center; gap: 16px; }
+  #overviewBtn, #fsBtn, #autoBtn {
+    background: none; border: 0; cursor: pointer;
+    font: inherit; color: var(--muted); letter-spacing: .04em;
+    transition: color .2s, opacity .4s;
+  }
+  #overviewBtn:hover, #fsBtn:hover, #autoBtn:hover { color: var(--ink); }
+  #fsBtn { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; }
+  #fsBtn svg { width: 15px; height: 15px; }
+  .fs-on #fsExpand, #fsShrink { display: none; }
+  .fs-on #fsShrink { display: block; }
+  body:not(.focus) #counter { opacity: 0; pointer-events: none; }
+  body:not(.focus) #overviewBtn { display: none; }
+  #autoBtn { display: flex; align-items: center; gap: 7px; }
+  #autoBtn::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%;
+    border: 1px solid currentColor; transition: background .2s, box-shadow .2s;
+  }
+  #autoBtn.on { color: var(--ink); }
+  #autoBtn.on::before { background: #e9ecf1; border-color: #e9ecf1; box-shadow: 0 0 8px rgba(233,236,241,.7); }
+  body.focus #hint { opacity: 0; }
+
+  #loader {
+    position: fixed; inset: 0; z-index: 20; background: var(--bg);
+    display: grid; place-items: center; color: var(--muted);
+    transition: opacity .8s ease; font-size: 13px; letter-spacing: .08em;
+  }
+  #loader.done { opacity: 0; pointer-events: none; }
+  #bar { width: 160px; height: 1px; background: #262a31; margin-top: 14px; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--ink); transition: width .2s; }
+  #pct { margin-top: 12px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .1em; }
+
+  /* ---------- music player ---------- */
+  #player {
+    left: 28px; bottom: 22px; display: flex; align-items: center; gap: 12px;
+    opacity: .8; transition: opacity .3s;
+  }
+  #player:hover { opacity: 1; }
+  #player button {
+    background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink);
+    width: 22px; height: 22px; display: grid; place-items: center;
+  }
+  #player button:disabled { opacity: .3; cursor: default; }
+  #player svg { width: 14px; height: 14px; }
+  #eq { display: flex; align-items: flex-end; gap: 2px; height: 12px; width: 14px; }
+  #eq i { flex: 1; background: var(--ink); height: 2px; transition: height .3s; }
+  #player.playing #eq i { animation: eq .9s ease-in-out infinite alternate; }
+  #player.playing #eq i:nth-child(2) { animation-delay: -.3s; animation-duration: .7s; }
+  #player.playing #eq i:nth-child(3) { animation-delay: -.6s; animation-duration: 1.1s; }
+  @keyframes eq { from { height: 2px; } to { height: 12px; } }
+  #track { display: flex; flex-direction: column; gap: 5px; width: 170px; }
+  #trackTitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); }
+  #seek { position: relative; height: 9px; cursor: pointer; }
+  #seek::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: #2c313a; }
+  #seek i { position: absolute; left: 0; top: 4px; height: 1px; width: 0; background: var(--ink); }
+  #yt { position: fixed; width: 1px; height: 1px; left: -10px; bottom: -10px; opacity: 0; pointer-events: none; }
+
+  @media (max-width: 1240px) { #hint { display: none; } }
+  @media (max-width: 640px) {
+    #track { width: 110px; }
+    #hint { display: none; }
+    .nav { width: 44px; height: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wall .float { animation: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="stage"><div id="world"></div></div>
+<img id="sharp" alt="">
+
+<div id="title" class="ui"><b>quatro da manhã</b><span>exposição virtual · ateliê fotô</span></div>
+<div id="counter" class="ui"><span id="cur">01</span><span class="sep">/</span><span id="tot">82</span></div>
+<div id="hint" class="ui">
+  <kbd>←</kbd><kbd>→</kbd> percorrer as paredes &nbsp;·&nbsp; <kbd>↑</kbd><kbd>↓</kbd> aproximar e afastar &nbsp;·&nbsp; <kbd>a</kbd> auto play &nbsp;·&nbsp; <kbd>esc</kbd> visão geral
+</div>
+<div id="corner" class="ui">
+  <button id="autoBtn" aria-pressed="false" title="auto play (a)">auto play</button>
+  <button id="overviewBtn">visão geral</button>
+  <button id="fsBtn" aria-label="tela cheia" title="tela cheia (f)">
+    <svg id="fsExpand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
+    <svg id="fsShrink" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>
+  </button>
+</div>
+<button id="prev" class="nav" aria-label="parede anterior">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M15 4 7 12l8 8"/></svg>
+</button>
+<button id="next" class="nav" aria-label="próxima parede">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="m9 4 8 8-8 8"/></svg>
+</button>
+
+<div id="player" class="ui">
+  <button id="playBtn" aria-label="tocar música" disabled>
+    <svg id="icPlay" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9-5.5z"/></svg>
+    <svg id="icPause" viewBox="0 0 16 16" fill="currentColor" style="display:none"><path d="M4 2.5h2.6v11H4zM9.4 2.5H12v11H9.4z"/></svg>
+  </button>
+  <div id="eq" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div id="track">
+    <div id="trackTitle">carregando música…</div>
+    <div id="seek" aria-label="posição da música"><i></i></div>
+  </div>
+  <button id="muteBtn" aria-label="silenciar" disabled>
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z" fill="currentColor" stroke="none"/><path id="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"/><path id="xmark" d="m11 6 4 4m0-4-4 4" style="display:none"/></svg>
+  </button>
+</div>
+<div id="yt"><div id="ytPlayer"></div></div>
+
+<div id="loader"><div style="text-align:center">quatro da manhã<div id="bar"><i></i></div><div id="pct">0%</div></div></div>
+
+<script>
+(() => {
+  // pages of the PDF shown in the exhibition (removed: 22, 26, 39, 40, 42, 46, 63, 68, 69)
+  const REMOVED = new Set([22, 26, 39, 40, 42, 46, 63, 68, 69]);
+  const PAGES = Array.from({ length: 91 }, (_, k) => k + 1).filter(p => !REMOVED.has(p));
+  const N = PAGES.length;
+  // pages with text always use the original file (never the reduced copy)
+  const TEXT_PAGES = new Set([1, 2, 3, 15, 29, 35, 48, 57, 67, 77, 85, 87, 88, 89, 90, 91]);
+  const isText = i => TEXT_PAGES.has(PAGES[i]);
+  const srcOf = (i, hi) => (hi || isText(i) ? 'pages' : 'thumbs') + `/p${pad(PAGES[i])}.jpg`;
+  const PERSP = 1000;
+  const pad = n => String(n).padStart(2, '0');
+  const stage = document.getElementById('stage');
+  const world = document.getElementById('world');
+
+  // ---------- deterministic randomness ----------
+  let seed = 4;   // quatro da manhã
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const range = (a, b) => a + (b - a) * rnd();
+
+  // ---------- layout: a floating cloud of walls ----------
+  // jittered 3D grid, walked front-to-back in a serpentine so each
+  // next wall is a neighbour of the previous one.
+  const COLS = 7, ROWS = 4, LAYERS = 4;
+  const cellW = 560, cellH = 430, cellD = 760;
+  const CLOUD_W = COLS * cellW, CLOUD_H = ROWS * cellH, MID_Z = 200 - (LAYERS - 1) / 2 * cellD;
+  const cells = [];
+  for (let l = 0; l < LAYERS; l++) {
+    for (let r = 0; r < ROWS; r++) {
+      const rr = l % 2 ? ROWS - 1 - r : r;
+      for (let c = 0; c < COLS; c++) {
+        const cc = (r + l) % 2 ? COLS - 1 - c : c;
+        cells.push({ c: cc, r: rr, l });
+      }
+    }
+  }
+  // drop a few cells (corners of the cloud first) to get exactly N
+  const center = (c, r) => Math.hypot((c - (COLS - 1) / 2) / COLS, (r - (ROWS - 1) / 2) / ROWS);
+  const drop = cells.map((k, i) => ({ i, d: center(k.c, k.r) + k.l * 0.05 + rnd() * 0.15 }))
+                    .sort((a, b) => b.d - a.d).slice(0, cells.length - N).map(o => o.i);
+  const used = cells.filter((_, i) => !drop.includes(i));
+
+  const walls = used.map((k, i) => {
+    const s = range(0.6, 1.15);
+    const w = 300 * s, h = w * 9 / 16;
+    // cloud slightly rounded: outer columns pulled back in depth
+    const ox = (k.c - (COLS - 1) / 2), oy = (k.r - (ROWS - 1) / 2);
+    return {
+      i, w, h,
+      x: ox * cellW + range(-110, 110),
+      y: oy * cellH + range(-90, 90),
+      z: -k.l * cellD + range(-140, 140) - Math.abs(ox) * 40 + 200,
+      ry: range(-55, 55) * (rnd() < 0.25 ? 0.2 : 1),
+      rx: range(-22, 22),
+      rz: range(-8, 8),
+    };
+  });
+
+  // ---------- build DOM ----------
+  let loaded = 0;
+  const bar = document.querySelector('#bar i');
+  const pct = document.getElementById('pct');
+  walls.forEach(wl => {
+    const el = document.createElement('div');
+    el.className = 'wall';
+    el.style.width = wl.w + 'px';
+    el.style.height = wl.h + 'px';
+    el.style.left = -wl.w / 2 + 'px';
+    el.style.top = -wl.h / 2 + 'px';
+    el.style.transform =
+      `translate3d(${wl.x}px,${wl.y}px,${wl.z}px) rotateY(${wl.ry}deg) rotateX(${wl.rx}deg) rotateZ(${wl.rz}deg)`;
+    const f = document.createElement('div');
+    f.className = 'float';
+    f.style.setProperty('--dur', range(4, 8).toFixed(2) + 's');
+    f.style.setProperty('--delay', (-range(0, 8)).toFixed(2) + 's');
+    f.style.setProperty('--amp', range(4, 12).toFixed(1) + 'px');
+    f.style.setProperty('--tilt', range(0.3, 1.2).toFixed(2) + 'deg');
+    const img = document.createElement('img');
+    img.alt = `página ${PAGES[wl.i]}`;
+    img.decoding = 'async';
+    img.onload = img.onerror = () => {
+      if (img.dataset.counted) return; img.dataset.counted = 1;
+      loaded++; bar.style.width = (loaded / N * 100) + '%';
+      pct.textContent = Math.round(loaded / N * 100) + '%';
+      if (loaded === N) setTimeout(() => document.getElementById('loader').classList.add('done'), 250);
+    };
+    img.src = srcOf(wl.i);
+    f.appendChild(img); el.appendChild(f); world.appendChild(el);
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      if (dragMoved) return;
+      if (current === wl.i) go(current + 1); else go(wl.i);
+    });
+    wl.el = el; wl.img = img;
+  });
+  setTimeout(() => document.getElementById('loader').classList.add('done'), 30000);
+
+  // ---------- camera ----------
+  // world transform = translateZ(zoom) · Rz(-rz) · Rx(-rx) · Ry(-ry) · T(-pos)
+  const cam = { x: 0, y: 0, z: 0, ry: 0, rx: 0, rz: 0, zoom: 0 };
+  const overview = () => {
+    const fit = Math.min(innerWidth * 0.8 / CLOUD_W, innerHeight * 0.78 / CLOUD_H);
+    // a plane at camera depth zc appears scaled by P/(P - zc): fit the middle of the cloud
+    const zoom = PERSP - PERSP / fit;
+    return { x: 0, y: -40, z: MID_Z, ry: 0, rx: 0, rz: 0, zoom };
+  };
+  const focusOf = i => {
+    const wl = walls[i];
+    const target = Math.min(innerWidth * 0.78 / wl.w, innerHeight * 0.74 / wl.h);
+    return { x: wl.x, y: wl.y, z: wl.z, ry: wl.ry, rx: wl.rx, rz: wl.rz,
+             zoom: PERSP * (1 - 1 / target) };
+  };
+
+  const D = Math.PI / 180;
+  let scanTick = 0;
+  function apply(c, px = 0, py = 0) {
+    const ry = c.ry + px, rx = c.rx + py;
+    world.style.transform =
+      `translateZ(${c.zoom}px) rotateZ(${-c.rz}deg) rotateX(${-rx}deg) rotateY(${-ry}deg) translate3d(${-c.x}px,${-c.y}px,${-c.z}px)`;
+    // hide walls that end up at/behind the eye (avoids CSS 3D artifacts)
+    const sy = Math.sin(ry * D), cy = Math.cos(ry * D);
+    const sx = Math.sin(rx * D), cx = Math.cos(rx * D);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const scan = current < 0 && !anim && (++scanTick % 20 === 0), near = [];
+    const zOf = wl => { const dx = wl.x - c.x, dy = wl.y - c.y, dz = wl.z - c.z;
+      return -sx * dy + cx * (sy * dx + cy * dz) + c.zoom; };
+    const zCur = current >= 0 ? zOf(walls[current]) : Infinity;
+    for (const wl of walls) {
+      const dx = wl.x - c.x, dy = wl.y - c.y, dz = wl.z - c.z;
+      const z1 = sy * dx + cy * dz;
+      const zc = -sx * dy + cx * z1 + c.zoom;
+      wl.el.classList.toggle('hidden', zc > PERSP - 120 - wl.w * 0.3);
+      if (scan && zc < PERSP - 120) {
+        const px = PERSP / (PERSP - zc) * wl.w * dpr;
+        if (px > 1400) near.push([px, wl.i]);
+      }
+      wl.el.classList.toggle('front', zc > zCur + 60);
+    }
+    if (near.length) near.sort((a, b) => b[0] - a[0]).slice(0, 6).forEach(([, i]) => upgrade(i));
+  }
+
+  // once the camera has stopped in front of a wall, lay a flat (non-3D) copy of
+  // the original exactly over it: 3D layers resample big images poorly, and fine
+  // type breaks up. The flat copy is pixel-sharp.
+  const sharp = document.getElementById('sharp');
+  function hideSharp() { sharp.classList.remove('on'); }
+  function showSharp(i) {
+    if (i !== current) return;
+    parallax.x = parallax.y = parallax.tx = parallax.ty = 0;
+    apply(cam, 0, 0);
+    requestAnimationFrame(() => {
+      if (i !== current || anim) return;
+      const r = walls[i].img.getBoundingClientRect();
+      Object.assign(sharp.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+      const src = srcOf(i, true);
+      if (!sharp.src.endsWith(src)) sharp.src = src;
+      sharp.decode().then(() => { if (i === current && !anim) sharp.classList.add('on'); }).catch(() => {});
+    });
+  }
+
+  // ---------- tweening ----------
+  let zoomTarget = null;
+  const clampZoom = z => {
+    const base = overview().zoom;
+    return Math.max(base - 2200, Math.min(PERSP + LAYERS * cellD / 2 + 500, z));
+  };
+  let anim = null, current = -1;
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  function flyTo(target, ms, done) {
+    hideSharp();
+    zoomTarget = null;
+    const from = { ...cam };
+    // lift the camera mid-flight for a gentle arc through the cloud
+    const dist = Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z);
+    const lift = Math.min(dist * 0.35, 520);
+    const t0 = performance.now();
+    if (anim) cancelAnimationFrame(anim);
+    const step = now => {
+      const t = Math.min(1, (now - t0) / ms), e = ease(t);
+      for (const k in cam) cam[k] = from[k] + (target[k] - from[k]) * e;
+      cam.zoom -= Math.sin(Math.PI * e) * lift;
+      apply(cam, parallax.x, parallax.y);
+      anim = t < 1 ? requestAnimationFrame(step) : null;
+      if (!anim && done) done();
+    };
+    anim = requestAnimationFrame(step);
+  }
+
+  const curEl = document.getElementById('cur');
+  document.getElementById('tot').textContent = pad(N);
+
+  function go(i, instant, source) {
+    if (i < 0) i = N - 1;
+    if (i >= N) i = N - 1 === current ? 0 : N - 1;
+    const prev = current;
+    if (prev >= 0) walls[prev].el.classList.remove('current');
+    current = i;
+    const wl = walls[i];
+    wl.el.classList.add('current');
+    document.body.classList.add('focus');
+    curEl.textContent = pad(i + 1);
+    // swap in the full-resolution page and preload the neighbours
+    upgrade(i); upgrade(i + 1); upgrade(i - 1);
+    const dist = prev < 0 ? 1400 : Math.hypot(wl.x - walls[prev].x, wl.y - walls[prev].y, wl.z - walls[prev].z);
+    resetOrbit();
+    flyTo(focusOf(i), instant ? 1 : Math.min(2200, 900 + dist * 0.9), () => showSharp(i));
+    history.replaceState(null, '', '#' + (i + 1));
+    dispatchEvent(new CustomEvent('expo:nav', { detail: { index: i, source } }));
+  }
+  // full-quality originals: shown on the focused wall, its neighbours and any wall
+  // the camera gets close to. Only a handful stay decoded at once (they are huge).
+  const HI_LIMIT = 10, hiList = [];
+  function upgrade(i) {
+    const wl = walls[i]; if (!wl || isText(i)) return;
+    const at = hiList.indexOf(i);
+    if (at >= 0) { hiList.splice(at, 1); hiList.push(i); return; }
+    wl.hi = true; hiList.push(i);
+    const hi = new Image();
+    hi.decoding = 'async';
+    hi.src = srcOf(i, true);
+    hi.decode().then(() => { if (wl.hi) wl.img.src = hi.src; }).catch(() => {});
+    while (hiList.length > HI_LIMIT) {
+      const k = hiList.findIndex(j => Math.abs(j - current) > 1);
+      if (k < 0) break;
+      const j = hiList.splice(k, 1)[0];
+      walls[j].hi = false;
+      walls[j].img.src = srcOf(j);
+    }
+  }
+  function toOverview(instant) {
+    if (current >= 0) walls[current].el.classList.remove('current');
+    current = -1;
+    document.body.classList.remove('focus');
+    flyTo(overview(), instant ? 1 : 1800);
+    history.replaceState(null, '', location.pathname + location.search);
+    dispatchEvent(new CustomEvent('expo:nav', { detail: { index: -1 } }));
+  }
+
+  // ---------- input ----------
+  // overview: up / down (or W S, + -, scroll) walk the camera forward / backward through the cloud
+  const held = { in: false, out: false };
+  const ZOOM_IN = ['ArrowUp', 'w', 'W', '+', '='], ZOOM_OUT = ['ArrowDown', 's', 'S', '-', '_'];
+  addEventListener('keyup', e => {
+    if (ZOOM_IN.includes(e.key)) held.in = false;
+    if (ZOOM_OUT.includes(e.key)) held.out = false;
+  });
+  addEventListener('blur', () => { held.in = held.out = false; });
+  stage.addEventListener('wheel', e => {
+    if (current >= 0 || anim) return;
+    e.preventDefault();
+    if (zoomTarget == null) zoomTarget = cam.zoom;
+    zoomTarget = clampZoom(zoomTarget - e.deltaY * (e.ctrlKey ? 6 : 1.6));
+  }, { passive: false });
+  addEventListener('keydown', e => {
+    if (current < 0 && (ZOOM_IN.includes(e.key) || ZOOM_OUT.includes(e.key))) {
+      e.preventDefault();
+      if (ZOOM_IN.includes(e.key)) held.in = true; else held.out = true;
+      if (!e.repeat) {           // a single tap takes one clear step
+        if (zoomTarget == null) zoomTarget = cam.zoom;
+        zoomTarget = clampZoom(zoomTarget + (ZOOM_IN.includes(e.key) ? 160 : -160));
+      }
+      return;
+    }
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(current + 1); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); current < 0 ? go(N - 1) : go(current - 1); }
+    else if (e.key === 'Escape' || e.key === 'Home') toOverview();
+    else if (e.key === 'Enter' && current < 0) go(0);
+  });
+  document.getElementById('next').onclick = () => go(current + 1);
+  document.getElementById('prev').onclick = () => current < 0 ? go(N - 1) : go(current - 1);
+  document.getElementById('overviewBtn').onclick = () => toOverview();
+
+  // fullscreen
+  const fsBtn = document.getElementById('fsBtn');
+  const root = document.documentElement;
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const toggleFs = () => {
+    const p = fsEl()
+      ? (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+      : (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+    if (p && p.catch) p.catch(() => {});
+  };
+  if (!(root.requestFullscreen || root.webkitRequestFullscreen)) fsBtn.style.display = 'none';
+  fsBtn.onclick = e => { e.stopPropagation(); toggleFs(); };
+  const syncFs = () => {
+    const on = !!fsEl();
+    document.body.classList.toggle('fs-on', on);
+    fsBtn.setAttribute('aria-label', on ? 'sair da tela cheia' : 'tela cheia');
+    fsBtn.title = on ? 'sair da tela cheia (f)' : 'tela cheia (f)';
+  };
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') toggleFs(); });
+  stage.addEventListener('click', () => { if (!dragMoved && current >= 0) toOverview(); });
+
+  // drag to orbit (overview): the camera stays where the user lets go.
+  // a light mouse parallax rides on top of that orbit.
+  const parallax = { x: 0, y: 0, tx: 0, ty: 0 };
+  const orbit = { x: 0, y: 0 }, hover = { x: 0, y: 0 };
+  const aim = () => { parallax.tx = orbit.x + hover.x; parallax.ty = orbit.y + hover.y; };
+  const resetOrbit = () => { orbit.x = orbit.y = hover.x = hover.y = 0; aim(); };
+  let drag = null, dragMoved = false;
+  addEventListener('pointermove', e => {
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) dragMoved = true;
+      if (current < 0) {
+        orbit.x = drag.ox - dx * 0.12;
+        orbit.y = Math.max(-60, Math.min(60, drag.oy + dy * 0.09));
+        aim();
+      }
+      return;
+    }
+    const k = current < 0 ? 1 : 0;
+    hover.x = (e.clientX / innerWidth - 0.5) * 10 * k;
+    hover.y = -(e.clientY / innerHeight - 0.5) * 6 * k;
+    aim();
+  });
+  stage.addEventListener('pointerdown', e => {
+    drag = { x: e.clientX, y: e.clientY, ox: orbit.x, oy: orbit.y }; dragMoved = false;
+    if (current < 0) stage.style.cursor = 'grabbing';
+  });
+  addEventListener('pointerup', () => {
+    drag = null; stage.style.cursor = '';
+    setTimeout(() => dragMoved = false, 0);
+  });
+  // swipe on touch
+  let touchX = null;
+  addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
+  addEventListener('touchend', e => {
+    if (touchX == null) return;
+    const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+    if (Math.abs(dx) > 50) dx < 0 ? go(current + 1) : (current < 0 ? go(N - 1) : go(current - 1));
+  });
+
+  (function idle() {
+    parallax.x += (parallax.tx - parallax.x) * 0.06;
+    parallax.y += (parallax.ty - parallax.y) * 0.06;
+    if (current < 0 && !anim) {
+      if (zoomTarget == null) zoomTarget = cam.zoom;
+      const speed = 26;
+      if (held.in) zoomTarget = clampZoom(zoomTarget + speed);
+      if (held.out) zoomTarget = clampZoom(zoomTarget - speed);
+      cam.zoom += (zoomTarget - cam.zoom) * 0.1;
+    }
+    if (!anim) apply(cam, parallax.x, parallax.y);
+    requestAnimationFrame(idle);
+  })();
+
+  addEventListener('resize', () => current < 0 ? flyTo(overview(), 1) : flyTo(focusOf(current), 1, () => showSharp(current)));
+
+  window.expo = { N, go, toOverview, get current() { return current; } };
+
+  // ---------- start ----------
+  Object.assign(cam, overview(), { zoom: overview().zoom - 2200 });
+  apply(cam);
+  const h = parseInt(location.hash.slice(1), 10);
+  if (h >= 1 && h <= N) go(h - 1); else flyTo(overview(), 2600);
+})();
+</script>
+<script>
+/* ---------- music: YouTube audio with minimal controls ---------- */
+(() => {
+  const VIDEO_ID = 'TJ6Mzvh3XCc';
+  const box = document.getElementById('player');
+  const playBtn = document.getElementById('playBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const titleEl = document.getElementById('trackTitle');
+  const seek = document.getElementById('seek');
+  const bar = seek.querySelector('i');
+  let yt = null, ready = false, userPaused = false;
+
+  const tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(tag);
+
+  window.onYouTubeIframeAPIReady = () => {
+    yt = new YT.Player('ytPlayer', {
+      width: 200, height: 200, videoId: VIDEO_ID,
+      playerVars: { controls: 0, disablekb: 1, playsinline: 1, loop: 1, playlist: VIDEO_ID,
+                    origin: location.origin },
+      events: {
+        onReady: () => {
+          ready = true; playBtn.disabled = muteBtn.disabled = false;
+          yt.setVolume(80);
+          const t = yt.getVideoData().title;
+          titleEl.textContent = t || 'trilha sonora';
+          titleEl.title = t || '';
+        },
+        onStateChange: e => {
+          const playing = e.data === YT.PlayerState.PLAYING;
+          box.classList.toggle('playing', playing);
+          document.getElementById('icPlay').style.display = playing ? 'none' : '';
+          document.getElementById('icPause').style.display = playing ? '' : 'none';
+          playBtn.setAttribute('aria-label', playing ? 'pausar música' : 'tocar música');
+        },
+        onError: () => { titleEl.textContent = 'música indisponível'; playBtn.disabled = muteBtn.disabled = true; }
+      }
+    });
+  };
+
+  const isPlaying = () => ready && yt.getPlayerState() === YT.PlayerState.PLAYING;
+  playBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (!ready) return;
+    if (isPlaying()) { yt.pauseVideo(); userPaused = true; } else { yt.playVideo(); userPaused = false; }
+  });
+  muteBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (!ready) return;
+    const m = !yt.isMuted();
+    m ? yt.mute() : yt.unMute();
+    document.getElementById('waves').style.display = m ? 'none' : '';
+    document.getElementById('xmark').style.display = m ? '' : 'none';
+    muteBtn.setAttribute('aria-label', m ? 'ativar som' : 'silenciar');
+  });
+  seek.addEventListener('click', e => {
+    e.stopPropagation();
+    if (!ready) return;
+    const r = seek.getBoundingClientRect();
+    yt.seekTo(yt.getDuration() * (e.clientX - r.left) / r.width, true);
+  });
+  box.addEventListener('pointerdown', e => e.stopPropagation());
+
+  // browsers only allow sound after a gesture: the first navigation starts the music
+  const kick = e => {
+    if (e.target instanceof Node && box.contains(e.target)) return;
+    if (ready && !userPaused && !isPlaying()) yt.playVideo();
+    if (ready) { removeEventListener('keydown', kick); removeEventListener('pointerdown', kick); }
+  };
+  addEventListener('keydown', kick);
+  addEventListener('pointerdown', kick);
+
+  // "m" toggles the music
+  addEventListener('keydown', e => { if (e.key === 'm' || e.key === 'M') playBtn.click(); });
+
+  /* ---------- auto play: the whole exhibition lasts exactly one song ---------- */
+  const autoBtn = document.getElementById('autoBtn');
+  const N = expo.N, FALLBACK = 6;           // seconds per wall if the music is unavailable
+  let auto = false, holdUntil = 0, clockStart = 0;
+  const dur = () => (ready && yt.getDuration()) || 0;
+  const per = () => dur() ? dur() / N : FALLBACK;
+
+  function seekToWall(i) {
+    holdUntil = performance.now() + 900;      // let the player settle after a seek
+    if (dur()) yt.seekTo(i * per() + 0.05, true);
+    clockStart = performance.now() - i * FALLBACK * 1000;
+  }
+  function setAuto(on) {
+    auto = on;
+    autoBtn.classList.toggle('on', on);
+    autoBtn.setAttribute('aria-pressed', on);
+    if (!on) return;
+    const i = expo.current < 0 ? 0 : expo.current;
+    seekToWall(i);
+    if (ready) { yt.playVideo(); userPaused = false; }
+    if (expo.current !== i) expo.go(i, false, 'auto');
+  }
+  autoBtn.addEventListener('click', e => { e.stopPropagation(); setAuto(!auto); });
+  addEventListener('keydown', e => { if (e.key === 'a' || e.key === 'A') setAuto(!auto); });
+
+  // manual navigation while auto play is on: keep the music in step
+  addEventListener('expo:nav', e => {
+    if (!auto || e.detail.source === 'auto') return;
+    if (e.detail.index < 0) setAuto(false); else seekToWall(e.detail.index);
+  });
+
+  setInterval(() => {
+    if (!auto || performance.now() < holdUntil) return;
+    let t;
+    if (dur()) { if (!isPlaying()) return; t = yt.getCurrentTime(); }
+    else t = ((performance.now() - clockStart) / 1000) % (N * FALLBACK);
+    const i = Math.min(N - 1, Math.floor(t / per()));
+    if (i !== expo.current) expo.go(i, false, 'auto');
+  }, 200);
+
+
+  setInterval(() => {
+    if (!ready) return;
+    const d = yt.getDuration();
+    if (d) bar.style.width = (yt.getCurrentTime() / d * 100) + '%';
+  }, 400);
+})();
+</script>
+</body>
+</html>
