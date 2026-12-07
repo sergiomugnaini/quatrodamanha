@@ -202,10 +202,9 @@
   const REMOVED = new Set([22, 26, 39, 40, 42, 46, 63, 68, 69]);
   const PAGES = Array.from({ length: 91 }, (_, k) => k + 1).filter(p => !REMOVED.has(p));
   const N = PAGES.length;
-  // pages with text always use the original file (never the reduced copy)
-  const TEXT_PAGES = new Set([1, 2, 3, 15, 29, 35, 48, 57, 67, 77, 85, 87, 88, 89, 90, 91]);
-  const isText = i => TEXT_PAGES.has(PAGES[i]);
-  const srcOf = (i, hi) => (hi || isText(i) ? 'pages' : 'thumbs') + `/p${pad(PAGES[i])}.jpg`;
+  // 3D walls always show the light copy (thumbs/); the original (pages/) is only
+  // used for the sharp flat close-up of the focused page
+  const srcOf = (i, hi) => (hi ? 'pages' : 'thumbs') + `/p${pad(PAGES[i])}.jpg`;
   const PERSP = 1000;
   const pad = n => String(n).padStart(2, '0');
   const stage = document.getElementById('stage');
@@ -276,13 +275,15 @@
     const img = document.createElement('img');
     img.alt = `página ${PAGES[wl.i]}`;
     img.decoding = 'async';
-    img.onload = img.onerror = () => {
+    // the experience starts only once every wall image is downloaded AND decoded
+    const counted = () => {
       if (img.dataset.counted) return; img.dataset.counted = 1;
       loaded++; bar.style.width = (loaded / N * 100) + '%';
       pct.textContent = Math.round(loaded / N * 100) + '%';
       if (loaded === N) setTimeout(() => document.getElementById('loader').classList.add('done'), 250);
     };
     img.src = srcOf(wl.i);
+    img.decode().then(counted, counted);
     f.appendChild(img); el.appendChild(f); world.appendChild(el);
     el.addEventListener('click', e => {
       e.stopPropagation();
@@ -310,7 +311,6 @@
   };
 
   const D = Math.PI / 180;
-  let scanTick = 0;
   function apply(c, px = 0, py = 0) {
     const ry = c.ry + px, rx = c.rx + py;
     world.style.transform =
@@ -318,8 +318,6 @@
     // hide walls that end up at/behind the eye (avoids CSS 3D artifacts)
     const sy = Math.sin(ry * D), cy = Math.cos(ry * D);
     const sx = Math.sin(rx * D), cx = Math.cos(rx * D);
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    const scan = current < 0 && !anim && (++scanTick % 20 === 0), near = [];
     const zOf = wl => { const dx = wl.x - c.x, dy = wl.y - c.y, dz = wl.z - c.z;
       return -sx * dy + cx * (sy * dx + cy * dz) + c.zoom; };
     const zCur = current >= 0 ? zOf(walls[current]) : Infinity;
@@ -328,13 +326,8 @@
       const z1 = sy * dx + cy * dz;
       const zc = -sx * dy + cx * z1 + c.zoom;
       wl.el.classList.toggle('hidden', zc > PERSP - 120 - wl.w * 0.3);
-      if (scan && zc < PERSP - 120) {
-        const px = PERSP / (PERSP - zc) * wl.w * dpr;
-        if (px > 1400) near.push([px, wl.i]);
-      }
       wl.el.classList.toggle('front', zc > zCur + 60);
     }
-    if (near.length) near.sort((a, b) => b[0] - a[0]).slice(0, 6).forEach(([, i]) => upgrade(i));
   }
 
   // once the camera has stopped in front of a wall, lay a flat (non-3D) copy of
@@ -350,9 +343,14 @@
       if (i !== current || anim) return;
       const r = walls[i].img.getBoundingClientRect();
       Object.assign(sharp.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-      const src = srcOf(i, true);
-      if (!sharp.src.endsWith(src)) sharp.src = src;
-      sharp.decode().then(() => { if (i === current && !anim) sharp.classList.add('on'); }).catch(() => {});
+      // the original was preloaded and decoded in go(); wait for it if still coming.
+      // Meanwhile the 3D wall keeps showing its light copy, so nothing disappears.
+      const e = preloadHi(i);
+      e.ready.then(() => {
+        if (i !== current || anim) return;
+        if (sharp.src !== e.img.src) sharp.src = e.img.src;
+        return sharp.decode();
+      }).then(() => { if (i === current && !anim) sharp.classList.add('on'); }).catch(() => {});
     });
   }
 
@@ -397,33 +395,33 @@
     wl.el.classList.add('current');
     document.body.classList.add('focus');
     curEl.textContent = pad(i + 1);
-    // swap in the full-resolution page and preload the neighbours
-    upgrade(i); upgrade(i + 1); upgrade(i - 1);
+    // preload (and decode) the originals for the close-up of this page and its neighbours
+    preloadHi(i); preloadHi(i + 1); preloadHi(i - 1);
     const dist = prev < 0 ? 1400 : Math.hypot(wl.x - walls[prev].x, wl.y - walls[prev].y, wl.z - walls[prev].z);
     resetOrbit();
     flyTo(focusOf(i), instant ? 1 : Math.min(2200, 900 + dist * 0.9), () => showSharp(i));
     history.replaceState(null, '', '#' + (i + 1));
     dispatchEvent(new CustomEvent('expo:nav', { detail: { index: i, source } }));
   }
-  // full-quality originals: shown on the focused wall, its neighbours and any wall
-  // the camera gets close to. Only a handful stay decoded at once (they are huge).
-  const HI_LIMIT = 10, hiList = [];
-  function upgrade(i) {
-    const wl = walls[i]; if (!wl || isText(i)) return;
-    const at = hiList.indexOf(i);
-    if (at >= 0) { hiList.splice(at, 1); hiList.push(i); return; }
-    wl.hi = true; hiList.push(i);
-    const hi = new Image();
-    hi.decoding = 'async';
-    hi.src = srcOf(i, true);
-    hi.decode().then(() => { if (wl.hi) wl.img.src = hi.src; }).catch(() => {});
-    while (hiList.length > HI_LIMIT) {
-      const k = hiList.findIndex(j => Math.abs(j - current) > 1);
-      if (k < 0) break;
-      const j = hiList.splice(k, 1)[0];
-      walls[j].hi = false;
-      walls[j].img.src = srcOf(j);
+  // full-quality originals are never put on the 3D walls (swapping a wall's image
+  // makes it blink, and huge images in 3D overload video memory). They are only
+  // used for the flat close-up copy, and are loaded + decoded ahead of time for the
+  // current page and its neighbours, so the close-up appears instantly.
+  const HI_KEEP = 6, hiCache = new Map();   // index -> { img, ready }
+  function preloadHi(i) {
+    if (i < 0 || i >= N) return null;
+    let e = hiCache.get(i);
+    if (e) { hiCache.delete(i); hiCache.set(i, e); return e; }   // mark as recent
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = srcOf(i, true);
+    e = { img, ready: img.decode().catch(() => {}) };
+    hiCache.set(i, e);
+    for (const k of [...hiCache.keys()]) {
+      if (hiCache.size <= HI_KEEP) break;
+      if (Math.abs(k - current) > 1) hiCache.delete(k);
     }
+    return e;
   }
   function toOverview(instant) {
     if (current >= 0) walls[current].el.classList.remove('current');
