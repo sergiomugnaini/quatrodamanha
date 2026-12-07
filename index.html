@@ -749,7 +749,10 @@
   // browsers only allow sound after a gesture: the first navigation starts the music
   const kick = e => {
     if (e.target instanceof Node && box.contains(e.target)) return;
-    if (ready && !userPaused && !isPlaying()) yt.playVideo();
+    if (ready && !userPaused && !isPlaying()) {
+      if (auto && expo.current >= 0) seekToWall(expo.current);
+      yt.playVideo();
+    }
     if (ready) { for (const t of ['keydown', 'pointerdown', 'pointerup', 'touchend']) removeEventListener(t, kick); }
   };
   addEventListener('keydown', kick);
@@ -763,14 +766,14 @@
   /* ---------- auto play: the whole exhibition lasts exactly one song ---------- */
   const autoBtn = document.getElementById('autoBtn');
   const N = expo.N, FALLBACK = 6;           // seconds per wall if the music is unavailable
-  let auto = false, holdUntil = 0, clockStart = 0;
+  let auto = false, holdUntil = 0, clockStart = 0, lastPer = 0;
   const dur = () => (ready && yt.getDuration()) || 0;
   const per = () => dur() ? dur() / N : FALLBACK;
 
   function seekToWall(i) {
     holdUntil = performance.now() + 900;      // let the player settle after a seek
     if (dur()) yt.seekTo(i * per() + 0.05, true);
-    clockStart = performance.now() - i * FALLBACK * 1000;
+    clockStart = performance.now() - i * per() * 1000; lastPer = per();
   }
   function setAuto(on) {
     auto = on;
@@ -785,6 +788,26 @@
   autoBtn.addEventListener('click', e => { e.stopPropagation(); setAuto(!auto); });
   addEventListener('keydown', e => { if (e.key === 'a' || e.key === 'A') setAuto(!auto); });
 
+  // nobody interacts during the first 3 seconds of the experience: auto play starts by itself.
+  // Browsers only allow sound after a gesture, so the walls run on the song's timing
+  // and the music joins in, in step, at the visitor's first touch / click / key.
+  const IDLE_MS = 3000;
+  let idleTimer = null, touched = false;
+  const interacted = () => {
+    touched = true; clearTimeout(idleTimer);
+    for (const t of ['pointerdown', 'keydown', 'wheel', 'touchstart']) removeEventListener(t, interacted, true);
+  };
+  for (const t of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(t, interacted, { capture: true, passive: true });
+  const loaderEl = document.getElementById('loader');
+  const armIdle = () => {
+    if (touched) return;
+    idleTimer = setTimeout(() => { if (!touched && !auto) setAuto(true); }, IDLE_MS);
+  };
+  if (loaderEl.classList.contains('done')) armIdle();
+  else new MutationObserver((_, mo) => {
+    if (loaderEl.classList.contains('done')) { mo.disconnect(); armIdle(); }
+  }).observe(loaderEl, { attributes: true, attributeFilter: ['class'] });
+
   // manual navigation while auto play is on: keep the music in step
   addEventListener('expo:nav', e => {
     if (!auto || e.detail.source === 'auto') return;
@@ -794,8 +817,13 @@
   setInterval(() => {
     if (!auto || performance.now() < holdUntil) return;
     let t;
-    if (dur()) { if (!isPlaying()) return; t = yt.getCurrentTime(); }
-    else t = ((performance.now() - clockStart) / 1000) % (N * FALLBACK);
+    if (isPlaying()) t = yt.getCurrentTime();
+    else if (userPaused) return;              // the visitor paused the music: auto play waits
+    else {
+      // the song's length arrived after the clock started: keep the current wall
+      if (per() !== lastPer) { clockStart = performance.now() - Math.max(0, expo.current) * per() * 1000; lastPer = per(); }
+      t = ((performance.now() - clockStart) / 1000) % (N * per());
+    }
     const i = Math.min(N - 1, Math.floor(t / per()));
     if (i !== expo.current) expo.go(i, false, 'auto');
   }, 200);
